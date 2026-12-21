@@ -1,0 +1,115 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "25 3 * * 1" # weekly rebuild: fresh Wolfi base and package updates
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The pinned Wolfi digest must carry Chainguard's keyless signature before anything builds on
+  # it. Identity and issuer are the ones Chainguard documents for its public images (the
+  # "Provenance" tab of https://images.chainguard.dev/directory/image/wolfi-base).
+  verify-base:
+    name: verify base image signature
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      - name: Verify the pinned base digest
+        run: |
+          set -euo pipefail
+          refs="$(grep -ohE 'cgr\.dev/chainguard/wolfi-base:[^@" ]+@sha256:[a-f0-9]{64}' Dockerfile | sort -u)"
+          [ -n "$refs" ] || { echo "no pinned wolfi-base reference found in the Dockerfile" >&2; exit 1; }
+          while read -r ref; do
+            echo "verifying ${ref%%:*}@${ref##*@}"
+            for attempt in 1 2 3; do
+              cosign verify "${ref%%:*}@${ref##*@}" \
+                --certificate-identity-regexp '^https://github\.com/chainguard-images/images/\.github/workflows/release\.yaml@refs/heads/main$' \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 10))
+            done
+          done <<<"$refs"
+
+  build:
+    name: build ${{ matrix.uarch }}
+    needs: verify-base
+    strategy:
+      fail-fast: false
+      matrix:
+        uarch: [baseline, v3]
+    uses: LotusWebAgency/docker-images-workflows/.github/workflows/build-image.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      namespace: lotuswebagency
+      image: nginx
+      # Docker Hub credentials are secrets of the `release` environment, which
+      # only `main` may enter; the job enters it only when it publishes, so
+      # pull requests never see them.
+      environment: release
+      push: ${{ github.event_name != 'pull_request' }}
+      platforms: linux/amd64,linux/arm64
+      # Known-exploited CVEs and AGPL licenses, beyond the shared fixable CRITICAL/HIGH gate.
+      kev-gate: true
+      license-gate: true
+      timeout-minutes: 90 # QEMU arm64 compile on the publish leg
+      uarch: ${{ matrix.uarch }}
+      tags: |
+        type=raw,value=latest
+      # SPA fallback, cache + security headers, br/zstd/gzip, modules, :8080, read-only and
+      # cap-drop runs, rootless mode, ELF audit and the microarchitecture gate. $IMAGE is
+      # set by the reusable workflow.
+      test-command: ./tests.sh
+      uarch-command: kit/uarch.sh "$IMAGE" "$UARCH" /usr/bin/nginx -v
+      elf-audit: true
+      # Functional only: QEMU proves neither BTI/PAC nor Neoverse tuning (the arm64 ELF audit
+      # reads the static notes).
+      arm64-smoke: TESTS=smoke ./tests.sh
+      # nginx is compiled from a pinned source, so the version tags are read back out of the
+      # image that just passed the tests: 1.31.11 and 1.31.
+      version-command: docker run --rm --network none --entrypoint nginx "$IMAGE" -v 2>&1 | sed -n 's|.*nginx/\([0-9][0-9.]*\).*|\1|p'
+      labels: |
+        org.opencontainers.image.title=nginx
+        org.opencontainers.image.description=Reusable nginx base on Wolfi: mainline built from source, brotli + zstd + headers-more modules, Prometheus stub_status.
+        org.opencontainers.image.url=https://hub.docker.com/r/lotuswebagency/nginx
+        org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}#readme
+        org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+        org.opencontainers.image.revision=${{ github.sha }}
+        org.opencontainers.image.vendor=Lotus Web Agency
+        org.opencontainers.image.authors=Vasilii Dementev https://vasiliidementev.com
+        org.opencontainers.image.licenses=MIT
+    # Environment secrets resolve in the called job only when the caller inherits secrets
+    # (actions/runner#4453).
+    secrets: inherit
+
+  # The overview is documentation, so one failed leg must not keep it stale on Docker Hub.
+  sync-description:
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: build
+    uses: LotusWebAgency/docker-images-workflows/.github/workflows/sync-description.yml@v1
+    with:
+      namespace: lotuswebagency
+      image: nginx
+      environment: release
+      short-description: "nginx mainline on Wolfi for SPAs behind a proxy: brotli, zstd, headers-more, Prometheus stub_status"
+    secrets: inherit
