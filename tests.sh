@@ -41,6 +41,7 @@ printf '<svg/>\n'    > "$tmp/app/logo.svg"
 printf '<svg/>\n'    > "$tmp/app/assets/logo-abc.svg"
 # 1 KiB of compressible text, so gzip_min_length (400) is exceeded.
 head -c 1024 /dev/zero | tr '\0' 'a' > "$tmp/app/big.css"
+cp "$tmp/app/big.css" "$tmp/app/feed.atom"
 printf 'export {}\n' > "$tmp/app/module.mjs"
 printf 'APK\n'       > "$tmp/app/app.apk"
 # A directory with its own index, one without, and a loose HTML page.
@@ -235,6 +236,8 @@ check_match "runtime gzip for a file with no sibling" '^gzip$' \
   "$(header "$base/big.css" Content-Encoding -H 'Accept-Encoding: gzip')"
 check_eq "no compression when the client asks for none" "" \
   "$(header "$base/big.css" Content-Encoding -H 'Accept-Encoding: identity')"
+check_match "runtime gzip for an Atom feed" '^gzip$' \
+  "$(header "$base/feed.atom" Content-Encoding -H 'Accept-Encoding: gzip')"
 check_eq "brotli sibling honors a Range request" 206 \
   "$(status "$base/assets/app.js" -H 'Accept-Encoding: br' -H 'Range: bytes=0-3')"
 
