@@ -61,12 +61,12 @@ image never installed; they are not here either.
 ## Default behavior
 
 - Listens on `:80` (with `SO_REUSEPORT`), serves `/app/` as an SPA:
-  - `try_files $uri $uri/ /index.html` for client-side routing.
+  - `try_files $uri $uri/ /index.html` for client-side routing. A directory without its own
+    `index.html` gets the SPA shell too (a slash-less directory URL first redirects to `/images/`).
   - `/assets/` cached `1y, immutable` (Vite/webpack content-hashed names), whatever the file
     extension (`^~`, so it wins over the image-extension rule). A missing file there is a 404,
     not the SPA shell.
   - Other static assets outside `/assets/` (svg/png/woff/…) cached `7d`.
-  - `/index.html` served `no-store` (per-request CSP nonce friendly).
   - `/index.html` and every other HTML file outside `/assets/` and `/.well-known/` served
     `no-store, must-revalidate` (per-request CSP nonce friendly).
   - `/.well-known/` served as static files (ACME challenges, `security.txt`, app links); a missing

@@ -31,10 +31,12 @@ COPY --from=build /app/dist /app
 
 The default vhost already does:
 
-- `try_files $uri $uri/ /index.html` (SPA fallback for client-side routing).
+- `try_files $uri $uri/ /index.html` (SPA fallback for client-side routing, also for a directory
+  without its own `index.html`).
 - `/assets/` → `Cache-Control: public, immutable, max-age=31536000`; a missing file there is a 404, not the SPA shell.
 - Images, fonts (svg/png/woff/woff2/…) → `Cache-Control: public, max-age=604800`.
-- `/index.html` → `Cache-Control: no-store, must-revalidate`.
+- `/index.html` and other HTML files outside `/assets/` and `/.well-known/` →
+  `Cache-Control: no-store, must-revalidate`.
 - `/.well-known/` is served (a missing file is a 404; `apple-app-site-association` is JSON); dotfiles
   are blocked.
 - Baseline security headers (HSTS, X-Frame-Options, Referrer-Policy,

@@ -41,6 +41,11 @@ printf '<svg/>\n'    > "$tmp/app/logo.svg"
 printf '<svg/>\n'    > "$tmp/app/assets/logo-abc.svg"
 # 1 KiB of compressible text, so gzip_min_length (400) is exceeded.
 head -c 1024 /dev/zero | tr '\0' 'a' > "$tmp/app/big.css"
+# A directory with its own index, one without, and a loose HTML page.
+mkdir -p "$tmp/app/docs" "$tmp/app/images"
+printf '<!doctype html><div id=docs></div>\n'  > "$tmp/app/docs/index.html"
+printf '<!doctype html><div id=about></div>\n' > "$tmp/app/about.html"
+printf '<svg/>\n' > "$tmp/app/images/pic.svg"
 mkdir -p "$tmp/app/.well-known/sub"
 printf 'Contact: mailto:security@example.com\n' > "$tmp/app/.well-known/security.txt"
 printf '{"applinks":{}}\n' > "$tmp/app/.well-known/apple-app-site-association"
@@ -150,6 +155,16 @@ check_eq "deep link falls back to index.html" 200 "$(status "$base/some/client/r
 check_match "fallback body is index.html" 'id=app' "$(curl -sS --max-time 10 "$base/deep/link")"
 check_eq "missing asset under /assets/ is a 404, not the SPA shell" 404 \
   "$(status "$base/assets/nope.js")"
+check_eq "/images/ has no index: 200, not a 403" 200 "$(status "$base/images/")"
+check_match "/images/ without an index is the SPA" 'id=app' "$(curl -sS --max-time 10 "$base/images/")"
+check_eq "/images reaches it in one redirect, no loop" 200 "$(status "$base/images" -L --max-redirs 1)"
+for path in /docs/ /docs/index.html; do
+  check_match "$path serves the directory's own index" 'id=docs' "$(curl -sS --max-time 10 "$base$path")"
+done
+check_eq "/docs still redirects to /docs/" "301 /docs/" "$(status "$base/docs") $(header "$base/docs" Location)"
+check_match "a loose HTML page is served" 'id=about' "$(curl -sS --max-time 10 "$base/about.html")"
+check_eq "a missing .html is an SPA route" 200 "$(status "$base/client/page.html")"
+check_match "a missing .html gets the SPA shell" 'id=app' "$(curl -sS --max-time 10 "$base/client/page.html")"
 
 # ── /.well-known/ ───────────────────────────────────────────────
 info "/.well-known/"
@@ -170,6 +185,10 @@ check_match "/assets/ svg is immutable too (^~ beats the image regex)" 'immutabl
 check_match "/assets/ svg max-age 1y" '31536000' "$(header "$base/assets/logo-abc.svg" Cache-Control)"
 check_match "static asset 7d" '604800' "$(header "$base/logo.svg" Cache-Control)"
 check_match "index.html no-store" 'no-store' "$(header "$base/index.html" Cache-Control)"
+index_cache="$(header "$base/index.html" Cache-Control)"
+for path in / /deep/link /images/ /docs/ /docs/index.html /about.html; do
+  check_eq "$path is revalidated like /index.html" "$index_cache" "$(header "$base$path" Cache-Control)"
+done
 
 # ── Security headers ────────────────────────────────────────────
 info "Security headers"
