@@ -38,6 +38,9 @@ The default vhost already does:
 - Baseline security headers (HSTS, X-Frame-Options, Referrer-Policy,
   Permissions-Policy, X-Content-Type-Options) on **every** response;
   CSP intentionally omitted, set per app.
+- HSTS is `max-age=63072000`, without `includeSubDomains` or `preload` (changed default; browsers
+  keep a stored policy until they see the new header). Opt in by editing
+  `/etc/nginx/security-headers.conf`: [README](https://github.com/LotusWebAgency/docker-images-nginx#hsts).
 - Trusts `X-Forwarded-For` from any RFC1918 / loopback / ULA hop, so
   `$remote_addr` and access logs reflect the real client IP.
 

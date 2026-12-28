@@ -157,11 +157,24 @@ check_match "index.html no-store" 'no-store' "$(header "$base/index.html" Cache-
 
 # ── Security headers ────────────────────────────────────────────
 info "Security headers"
-for path in / /index.html /assets/app.js /logo.svg; do
-  check_match "X-Content-Type-Options on $path" 'nosniff' \
-    "$(header "$base$path" X-Content-Type-Options)"
-  check_match "Strict-Transport-Security on $path" 'max-age=63072000' \
-    "$(header "$base$path" Strict-Transport-Security)"
+SECURITY_HEADERS=(
+  'X-Content-Type-Options: nosniff'
+  'X-Frame-Options: SAMEORIGIN'
+  'Referrer-Policy: strict-origin-when-cross-origin'
+  'Permissions-Policy: camera=(), microphone=(), geolocation=()'
+  # The whole line: no includeSubDomains, no preload by default.
+  'Strict-Transport-Security: max-age=63072000'
+)
+# One path per location of the baked config, errors included.
+for path in / /index.html /docs /docs/index.html /about.html /images/ /assets/app.js /assets/nope.js /logo.svg \
+  /.well-known/security.txt /.well-known/nope /.well-known/apple-app-site-association /.well-known/.env \
+  /.env /assets/.env /ping; do
+  headers="$(get "$base$path" | tr -d '\r' | sed '/^$/q')"
+  missing=""
+  for want in "${SECURITY_HEADERS[@]}"; do
+    grep -qixF -- "$want" <<<"$headers" || missing+="${want%%:*} "
+  done
+  check_eq "all security headers on $path" "" "$missing"
 done
 check_eq "Server header is version-less" "nginx" "$(header "$base/" Server)"
 check_eq "dotfiles are blocked" 403 "$(status "$base/.env")"
@@ -181,6 +194,16 @@ check_eq "no compression when the client asks for none" "" \
   "$(header "$base/big.css" Content-Encoding -H 'Accept-Encoding: identity')"
 check_eq "brotli sibling honors a Range request" 206 \
   "$(status "$base/assets/app.js" -H 'Accept-Encoding: br' -H 'Range: bytes=0-3')"
+
+# ── HSTS opt-in ─────────────────────────────────────────────────
+info "Stronger HSTS by replacing security-headers.conf"
+docker run --rm "${LABELS[@]}" --network none "$IMAGE" cat /etc/nginx/security-headers.conf \
+  | sed 's/max-age=63072000/max-age=63072000; includeSubDomains; preload/' > "$tmp/security-headers.conf"
+start -v "$tmp/security-headers.conf:/etc/nginx/security-headers.conf:ro"
+for path in / /assets/app.js; do
+  check_eq "opted-in HSTS on $path" "max-age=63072000; includeSubDomains; preload" \
+    "$(header "$base$path" Strict-Transport-Security)"
+done
 
 # ── Dynamic modules ─────────────────────────────────────────────
 # A user's own nginx.conf loads them with the same relative load_module lines the packages used.

@@ -69,7 +69,7 @@ image never installed; they are not here either.
   - `/index.html` served `no-store` (per-request CSP nonce friendly).
 - Emits baseline security headers (HSTS, X-Frame-Options,
   Referrer-Policy, Permissions-Policy, X-Content-Type-Options) on
-  **every** response. CSP is intentionally not set: tune per app.
+  **every** response. CSP is intentionally not set: tune per app. See [HSTS](#hsts).
 - Trusts `X-Forwarded-For` from any RFC1918 / loopback / ULA hop, so
   `$remote_addr` and access logs reflect the real client IP.
 - Returns `pong` on `/ping`.
@@ -111,6 +111,21 @@ Tuned for "small footprint, fast on the hot path":
 > **Security note:** because XFF is trusted from any private range, do
 > NOT publish `:80` directly to the public internet. The trusted-proxy
 > assumption is what makes that safe.
+
+## HSTS
+
+The default is `Strict-Transport-Security: max-age=63072000`, for the answering host only. To
+cover every subdomain and allow preloading, do it once you know all of them serve HTTPS:
+
+```dockerfile
+RUN sed -i 's/max-age=63072000/max-age=63072000; includeSubDomains; preload/' /etc/nginx/security-headers.conf
+```
+
+Changed default: the image used to send `includeSubDomains; preload`. A browser that stored that
+policy keeps it until it receives the new header from the same host over HTTPS, and a domain
+already on the [preload list](https://hstspreload.org) stays there until you remove it.
+
+The header does not depend on `X-Forwarded-Proto`: browsers ignore HSTS received over plain HTTP.
 
 ## Using as a base
 
