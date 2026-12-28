@@ -120,7 +120,7 @@ client IPs without per-vhost includes.
 ```yaml
 services:
   nginx-exporter:
-    image: nginx/nginx-prometheus-exporter:1.5.3
+    image: nginx/nginx-prometheus-exporter:1.5.5
     command:
       - --nginx.scrape-uri=http://frontend:8080/stub_status
       - --nginx.scrape-uri=http://admin:8080/stub_status
