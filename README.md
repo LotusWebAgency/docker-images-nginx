@@ -61,15 +61,22 @@ image never installed; they are not here either.
 ## Default behavior
 
 - Listens on `:80` (with `SO_REUSEPORT`), serves `/app/` as an SPA:
-  - `try_files $uri $uri/ /index.html` for client-side routing.
+  - `try_files $uri $uri/ /index.html` for client-side routing. A directory without its own
+    `index.html` gets the SPA shell too (a slash-less directory URL first redirects to `/images/`).
   - `/assets/` cached `1y, immutable` (Vite/webpack content-hashed names), whatever the file
     extension (`^~`, so it wins over the image-extension rule). A missing file there is a 404,
     not the SPA shell.
   - Other static assets outside `/assets/` (svg/png/woff/…) cached `7d`.
-  - `/index.html` served `no-store` (per-request CSP nonce friendly).
+  - `/index.html` and every other HTML file outside `/assets/` and `/.well-known/` served
+    `no-store, must-revalidate` (per-request CSP nonce friendly).
+  - `/.well-known/` served as static files (ACME challenges, `security.txt`, app links); a missing
+    one is a 404, and `apple-app-site-association` is sent as `application/json`.
+  - Dotfiles anywhere else, and below `/.well-known/`, are a 403.
+  - `.mjs` is `application/javascript` and `.apk` is `application/vnd.android.package-archive`
+    (both added to `/etc/nginx/mime.types`, so a custom `nginx.conf` that includes it gets them too).
 - Emits baseline security headers (HSTS, X-Frame-Options,
   Referrer-Policy, Permissions-Policy, X-Content-Type-Options) on
-  **every** response. CSP is intentionally not set: tune per app.
+  **every** response. CSP is intentionally not set: tune per app. See [HSTS](#hsts).
 - Trusts `X-Forwarded-For` from any RFC1918 / loopback / ULA hop, so
   `$remote_addr` and access logs reflect the real client IP.
 - Returns `pong` on `/ping`.
@@ -111,6 +118,21 @@ Tuned for "small footprint, fast on the hot path":
 > **Security note:** because XFF is trusted from any private range, do
 > NOT publish `:80` directly to the public internet. The trusted-proxy
 > assumption is what makes that safe.
+
+## HSTS
+
+The default is `Strict-Transport-Security: max-age=63072000`, for the answering host only. To
+cover every subdomain and allow preloading, do it once you know all of them serve HTTPS:
+
+```dockerfile
+RUN sed -i 's/max-age=63072000/max-age=63072000; includeSubDomains; preload/' /etc/nginx/security-headers.conf
+```
+
+Changed default: the image used to send `includeSubDomains; preload`. A browser that stored that
+policy keeps it until it receives the new header from the same host over HTTPS, and a domain
+already on the [preload list](https://hstspreload.org) stays there until you remove it.
+
+The header does not depend on `X-Forwarded-Proto`: browsers ignore HSTS received over plain HTTP.
 
 ## Using as a base
 
@@ -169,6 +191,9 @@ users. The entrypoint needs `CHOWN`, `SETUID` and `SETGID` to hand over the log 
 drop the privileges; the master holds no capability afterwards. Setting `user: "101:101"`
 instead needs none.
 
+`NGINX_USER` (default `nginx`) is the user the master drops to. If it does not exist, the
+container exits with an error.
+
 ### Custom vhost
 
 To replace the default `:80` server block, ship your own
@@ -213,7 +238,7 @@ nginx containers via repeated `--nginx.scrape-uri=...`.
 ```yaml
 services:
   nginx-exporter:
-    image: nginx/nginx-prometheus-exporter:1.5.3
+    image: nginx/nginx-prometheus-exporter:1.5.5
     command:
       - --nginx.scrape-uri=http://frontend:8080/stub_status
       - --nginx.scrape-uri=http://admin:8080/stub_status
@@ -224,7 +249,8 @@ services:
 
 `IMAGE=lotuswebagency/nginx:latest ./tests.sh` layers a fixture SPA on top of an image you
 already built (it never builds one) and asserts the behavior this image promises: SPA
-fallback, cache headers, security headers on every response type, `.br`/`.zst`/`.gz` sibling
+fallback (directories included), `/.well-known/` and dotfiles, cache headers, MIME types,
+security headers on every location and the HSTS opt-in, `.br`/`.zst`/`.gz` sibling
 selection (and Range on a sibling), runtime gzip, PCRE JIT in `nginx -V`, the stream and mail
 module files, the `load_module` lines for brotli, zstd and headers-more, `:8080` healthz/stub_status,
 the healthcheck probe, user 101:101, no setuid files, the three read-only runs with
@@ -305,6 +331,7 @@ cosign verify \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/LotusWebAgency/docker-images-workflows/\.github/workflows/build-image\.yml@' \
   --certificate-github-workflow-repository LotusWebAgency/docker-images-nginx \
+  --certificate-github-workflow-ref refs/heads/main \
   lotuswebagency/nginx:latest
 ```
 

@@ -5,8 +5,8 @@
 #
 # IMAGE is required: the image is built by CI, or on the build host, never here.
 # TESTS=smoke runs the subset that CI repeats for arm64 under QEMU: health, SPA routing,
-# headers, compression, modules and the read-only / cap-drop run. TESTS=full (default) adds
-# the metrics server and rootless mode. CI runs the kit's ELF audit and microarchitecture gate itself.
+# headers, MIME types, compression, modules and the read-only / cap-drop run. TESTS=full (default)
+# adds the metrics server and rootless mode. CI runs the kit's ELF audit and microarchitecture gate itself.
 set -euo pipefail
 
 IMAGE="${IMAGE:?set IMAGE to the image under test}"
@@ -41,6 +41,19 @@ printf '<svg/>\n'    > "$tmp/app/logo.svg"
 printf '<svg/>\n'    > "$tmp/app/assets/logo-abc.svg"
 # 1 KiB of compressible text, so gzip_min_length (400) is exceeded.
 head -c 1024 /dev/zero | tr '\0' 'a' > "$tmp/app/big.css"
+cp "$tmp/app/big.css" "$tmp/app/feed.atom"
+printf 'export {}\n' > "$tmp/app/module.mjs"
+printf 'APK\n'       > "$tmp/app/app.apk"
+# A directory with its own index, one without, and a loose HTML page.
+mkdir -p "$tmp/app/docs" "$tmp/app/images"
+printf '<!doctype html><div id=docs></div>\n'  > "$tmp/app/docs/index.html"
+printf '<!doctype html><div id=about></div>\n' > "$tmp/app/about.html"
+printf '<svg/>\n' > "$tmp/app/images/pic.svg"
+mkdir -p "$tmp/app/.well-known/sub"
+printf 'Contact: mailto:security@example.com\n' > "$tmp/app/.well-known/security.txt"
+printf '{"applinks":{}}\n' > "$tmp/app/.well-known/apple-app-site-association"
+printf 'SECRET\n' > "$tmp/app/.well-known/.env"
+printf 'SECRET\n' > "$tmp/app/.well-known/sub/.env"
 
 # Pre-compressed siblings, the thing *_static actually serves, are made in a throwaway Wolfi stage
 # (the family digest) so the image under test keeps its package set and the fixture build needs
@@ -145,6 +158,27 @@ check_eq "deep link falls back to index.html" 200 "$(status "$base/some/client/r
 check_match "fallback body is index.html" 'id=app' "$(curl -sS --max-time 10 "$base/deep/link")"
 check_eq "missing asset under /assets/ is a 404, not the SPA shell" 404 \
   "$(status "$base/assets/nope.js")"
+check_eq "/images/ has no index: 200, not a 403" 200 "$(status "$base/images/")"
+check_match "/images/ without an index is the SPA" 'id=app' "$(curl -sS --max-time 10 "$base/images/")"
+check_eq "/images reaches it in one redirect, no loop" 200 "$(status "$base/images" -L --max-redirs 1)"
+for path in /docs/ /docs/index.html; do
+  check_match "$path serves the directory's own index" 'id=docs' "$(curl -sS --max-time 10 "$base$path")"
+done
+check_eq "/docs still redirects to /docs/" "301 /docs/" "$(status "$base/docs") $(header "$base/docs" Location)"
+check_match "a loose HTML page is served" 'id=about' "$(curl -sS --max-time 10 "$base/about.html")"
+check_eq "a missing .html is an SPA route" 200 "$(status "$base/client/page.html")"
+check_match "a missing .html gets the SPA shell" 'id=app' "$(curl -sS --max-time 10 "$base/client/page.html")"
+
+# ── /.well-known/ ───────────────────────────────────────────────
+info "/.well-known/"
+check_eq "a /.well-known/ file is served" 200 "$(status "$base/.well-known/security.txt")"
+check_match "... with its own content" '^Contact:' "$(curl -sS --max-time 10 "$base/.well-known/security.txt")"
+check_eq "a missing /.well-known/ file is a 404, not the SPA shell" 404 "$(status "$base/.well-known/nope")"
+check_eq "apple-app-site-association is application/json" "application/json" \
+  "$(header "$base/.well-known/apple-app-site-association" Content-Type)"
+check_eq "dotfiles under /.well-known/ are blocked" 403 "$(status "$base/.well-known/.env")"
+check_eq "nested dotfiles under /.well-known/ are blocked" 403 "$(status "$base/.well-known/sub/.env")"
+check_eq "/.well-known/.. does not reach a dotfile" 403 "$(status "$base/.well-known/../.env" --path-as-is)"
 
 # ── Caching ─────────────────────────────────────────────────────
 info "Cache headers"
@@ -154,14 +188,37 @@ check_match "/assets/ svg is immutable too (^~ beats the image regex)" 'immutabl
 check_match "/assets/ svg max-age 1y" '31536000' "$(header "$base/assets/logo-abc.svg" Cache-Control)"
 check_match "static asset 7d" '604800' "$(header "$base/logo.svg" Cache-Control)"
 check_match "index.html no-store" 'no-store' "$(header "$base/index.html" Cache-Control)"
+index_cache="$(header "$base/index.html" Cache-Control)"
+for path in / /deep/link /images/ /docs/ /docs/index.html /about.html; do
+  check_eq "$path is revalidated like /index.html" "$index_cache" "$(header "$base$path" Cache-Control)"
+done
+
+# ── MIME types ──────────────────────────────────────────────────
+info "MIME types"
+check_match ".mjs is JavaScript" '^application/javascript' "$(header "$base/module.mjs" Content-Type)"
+check_eq ".apk is an Android package" "application/vnd.android.package-archive" \
+  "$(header "$base/app.apk" Content-Type)"
 
 # ── Security headers ────────────────────────────────────────────
 info "Security headers"
-for path in / /index.html /assets/app.js /logo.svg; do
-  check_match "X-Content-Type-Options on $path" 'nosniff' \
-    "$(header "$base$path" X-Content-Type-Options)"
-  check_match "Strict-Transport-Security on $path" 'max-age=63072000' \
-    "$(header "$base$path" Strict-Transport-Security)"
+SECURITY_HEADERS=(
+  'X-Content-Type-Options: nosniff'
+  'X-Frame-Options: SAMEORIGIN'
+  'Referrer-Policy: strict-origin-when-cross-origin'
+  'Permissions-Policy: camera=(), microphone=(), geolocation=()'
+  # The whole line: no includeSubDomains, no preload by default.
+  'Strict-Transport-Security: max-age=63072000'
+)
+# One path per location of the baked config, errors included.
+for path in / /index.html /docs /docs/index.html /about.html /images/ /assets/app.js /assets/nope.js /logo.svg \
+  /.well-known/security.txt /.well-known/nope /.well-known/apple-app-site-association /.well-known/.env \
+  /.env /assets/.env /ping; do
+  headers="$(get "$base$path" | tr -d '\r' | sed '/^$/q')"
+  missing=""
+  for want in "${SECURITY_HEADERS[@]}"; do
+    grep -qixF -- "$want" <<<"$headers" || missing+="${want%%:*} "
+  done
+  check_eq "all security headers on $path" "" "$missing"
 done
 check_eq "Server header is version-less" "nginx" "$(header "$base/" Server)"
 check_eq "dotfiles are blocked" 403 "$(status "$base/.env")"
@@ -179,8 +236,20 @@ check_match "runtime gzip for a file with no sibling" '^gzip$' \
   "$(header "$base/big.css" Content-Encoding -H 'Accept-Encoding: gzip')"
 check_eq "no compression when the client asks for none" "" \
   "$(header "$base/big.css" Content-Encoding -H 'Accept-Encoding: identity')"
+check_match "runtime gzip for an Atom feed" '^gzip$' \
+  "$(header "$base/feed.atom" Content-Encoding -H 'Accept-Encoding: gzip')"
 check_eq "brotli sibling honors a Range request" 206 \
   "$(status "$base/assets/app.js" -H 'Accept-Encoding: br' -H 'Range: bytes=0-3')"
+
+# ── HSTS opt-in ─────────────────────────────────────────────────
+info "Stronger HSTS by replacing security-headers.conf"
+docker run --rm "${LABELS[@]}" --network none "$IMAGE" cat /etc/nginx/security-headers.conf \
+  | sed 's/max-age=63072000/max-age=63072000; includeSubDomains; preload/' > "$tmp/security-headers.conf"
+start -v "$tmp/security-headers.conf:/etc/nginx/security-headers.conf:ro"
+for path in / /assets/app.js; do
+  check_eq "opted-in HSTS on $path" "max-age=63072000; includeSubDomains; preload" \
+    "$(header "$base$path" Strict-Transport-Security)"
+done
 
 # ── Dynamic modules ─────────────────────────────────────────────
 # A user's own nginx.conf loads them with the same relative load_module lines the packages used.
@@ -311,6 +380,10 @@ if [ "$TESTS" = full ]; then
     sleep 1
   done
   check_match "access log reached stdout as a non-root master" 'GET /' "$logs"
+  out="$(docker run --rm "${LABELS[@]}" --network none -e NGINX_DROP_MASTER=true -e NGINX_USER=nope \
+    "$IMAGE" nginx -v 2>&1)" && rc=0 || rc=$?
+  check_eq "an unknown NGINX_USER exits non-zero instead of staying root" 1 "$rc"
+  check_match "... and says why" "user 'nope' does not exist" "$out"
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 fi
 

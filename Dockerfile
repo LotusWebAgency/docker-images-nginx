@@ -14,7 +14,7 @@
 # The family Wolfi base (kit/wolfi-base.digest). Refreshed by hand in release passes; CI verifies
 # its Chainguard signature before building on it. `apk upgrade` below still refreshes packages on
 # every rebuild.
-ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:a3d83c66a74e1b56efd55040a69a92e1f7b6d23176636e404379be291b7902f2
+ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc
 
 # Sources compiled here. Each sha256 is of the tarball at the URL below; update both in one commit.
 # nginx mainline: https://nginx.org/download/ (the .asc signature was verified with nginx.org's keys).
@@ -118,6 +118,12 @@ COPY --from=build /out/rootfs/ /
 # (NGINX_DROP_MASTER=true, or `user: 101:101`) needs no extra work. After the COPY, which
 # brings its own root-owned /run/nginx.
 # load_module "modules/x.so" resolves against the prefix, so users' existing lines keep working.
+# .mjs and .apk are missing from nginx's mime.types. Added to that file, so a config that replaces
+# nginx.conf and still includes it gets them too; the greps fail the build if the edit misses.
+RUN sed -i -e 's|^\( *application/javascript  *\)js;|\1js mjs;|' \
+           -e 's|^}|    application/vnd.android.package-archive          apk;\n}|' /etc/nginx/mime.types \
+    && grep -Eq '^ *application/javascript +js mjs;$' /etc/nginx/mime.types \
+    && grep -Eq '^ *application/vnd\.android\.package-archive +apk;$' /etc/nginx/mime.types
 RUN mkdir -p /run/nginx /var/lib/nginx/tmp /var/log/nginx /app \
     && chown nginx:nginx /run/nginx /var/lib/nginx/tmp /var/log/nginx \
     && chmod 0755 /var/log/nginx \

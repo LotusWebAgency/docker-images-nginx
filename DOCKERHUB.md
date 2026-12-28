@@ -31,13 +31,21 @@ COPY --from=build /app/dist /app
 
 The default vhost already does:
 
-- `try_files $uri $uri/ /index.html` (SPA fallback for client-side routing).
+- `try_files $uri $uri/ /index.html` (SPA fallback for client-side routing, also for a directory
+  without its own `index.html`).
 - `/assets/` → `Cache-Control: public, immutable, max-age=31536000`; a missing file there is a 404, not the SPA shell.
 - Images, fonts (svg/png/woff/woff2/…) → `Cache-Control: public, max-age=604800`.
-- `/index.html` → `Cache-Control: no-store, must-revalidate`.
+- `/index.html` and other HTML files outside `/assets/` and `/.well-known/` →
+  `Cache-Control: no-store, must-revalidate`.
+- `/.well-known/` is served (a missing file is a 404; `apple-app-site-association` is JSON); dotfiles
+  are blocked.
+- `.mjs` and `.apk` have their MIME types in `/etc/nginx/mime.types`.
 - Baseline security headers (HSTS, X-Frame-Options, Referrer-Policy,
   Permissions-Policy, X-Content-Type-Options) on **every** response;
   CSP intentionally omitted, set per app.
+- HSTS is `max-age=63072000`, without `includeSubDomains` or `preload` (changed default; browsers
+  keep a stored policy until they see the new header). Opt in by editing
+  `/etc/nginx/security-headers.conf`: [README](https://github.com/LotusWebAgency/docker-images-nginx#hsts).
 - Trusts `X-Forwarded-For` from any RFC1918 / loopback / ULA hop, so
   `$remote_addr` and access logs reflect the real client IP.
 
@@ -52,7 +60,8 @@ The default vhost already does:
   liveness probes.
 - User `nginx` is 101:101, as in the official image. Runs with `--read-only --cap-drop ALL` (see below).
 - No `ca-certificates`, no `tzdata`, no `curl`, `wget` or `nc` (the healthcheck is a small built-in probe).
-- Optional rootless mode: `NGINX_DROP_MASTER=true` runs the master as `nginx` instead of root.
+- Optional rootless mode: `NGINX_DROP_MASTER=true` runs the master as `NGINX_USER` (default
+  `nginx`) instead of root; an unknown user stops the container.
 
 ## Default behavior
 
@@ -120,7 +129,7 @@ client IPs without per-vhost includes.
 ```yaml
 services:
   nginx-exporter:
-    image: nginx/nginx-prometheus-exporter:1.5.3
+    image: nginx/nginx-prometheus-exporter:1.5.5
     command:
       - --nginx.scrape-uri=http://frontend:8080/stub_status
       - --nginx.scrape-uri=http://admin:8080/stub_status
@@ -148,6 +157,7 @@ cosign verify \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/LotusWebAgency/docker-images-workflows/\.github/workflows/build-image\.yml@' \
   --certificate-github-workflow-repository LotusWebAgency/docker-images-nginx \
+  --certificate-github-workflow-ref refs/heads/main \
   lotuswebagency/nginx:latest
 ```
 
