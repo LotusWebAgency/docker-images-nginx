@@ -380,6 +380,10 @@ if [ "$TESTS" = full ]; then
     sleep 1
   done
   check_match "access log reached stdout as a non-root master" 'GET /' "$logs"
+  out="$(docker run --rm "${LABELS[@]}" --network none -e NGINX_DROP_MASTER=true -e NGINX_USER=nope \
+    "$IMAGE" nginx -v 2>&1)" && rc=0 || rc=$?
+  check_eq "an unknown NGINX_USER exits non-zero instead of staying root" 1 "$rc"
+  check_match "... and says why" "user 'nope' does not exist" "$out"
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 fi
 

@@ -25,7 +25,8 @@ warn() { printf '[entrypoint] %s\n' "$*" >&2; }
 # users; nginx logs a warning and ignores it).
 if [ "${NGINX_DROP_MASTER:-}" = "true" ] && [ "$USER_NAME" != "root" ]; then
   if ! id "$USER_NAME" >/dev/null 2>&1; then
-    warn "NGINX_DROP_MASTER=true but user '$USER_NAME' does not exist; staying root"
+    warn "NGINX_DROP_MASTER=true but user '$USER_NAME' does not exist (NGINX_USER)"
+    exit 1
   elif [ "$(id -u)" != "0" ]; then
     # Already non-root (compose `user:`), nothing to drop.
     exec "$@"

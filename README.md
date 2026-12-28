@@ -191,6 +191,9 @@ users. The entrypoint needs `CHOWN`, `SETUID` and `SETGID` to hand over the log 
 drop the privileges; the master holds no capability afterwards. Setting `user: "101:101"`
 instead needs none.
 
+`NGINX_USER` (default `nginx`) is the user the master drops to. If it does not exist, the
+container exits with an error.
+
 ### Custom vhost
 
 To replace the default `:80` server block, ship your own

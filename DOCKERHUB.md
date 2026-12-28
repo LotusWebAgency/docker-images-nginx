@@ -60,7 +60,8 @@ The default vhost already does:
   liveness probes.
 - User `nginx` is 101:101, as in the official image. Runs with `--read-only --cap-drop ALL` (see below).
 - No `ca-certificates`, no `tzdata`, no `curl`, `wget` or `nc` (the healthcheck is a small built-in probe).
-- Optional rootless mode: `NGINX_DROP_MASTER=true` runs the master as `nginx` instead of root.
+- Optional rootless mode: `NGINX_DROP_MASTER=true` runs the master as `NGINX_USER` (default
+  `nginx`) instead of root; an unknown user stops the container.
 
 ## Default behavior
 
