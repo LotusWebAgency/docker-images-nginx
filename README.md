@@ -72,6 +72,8 @@ image never installed; they are not here either.
   - `/.well-known/` served as static files (ACME challenges, `security.txt`, app links); a missing
     one is a 404, and `apple-app-site-association` is sent as `application/json`.
   - Dotfiles anywhere else, and below `/.well-known/`, are a 403.
+  - `.mjs` is `application/javascript` and `.apk` is `application/vnd.android.package-archive`
+    (both added to `/etc/nginx/mime.types`, so a custom `nginx.conf` that includes it gets them too).
 - Emits baseline security headers (HSTS, X-Frame-Options,
   Referrer-Policy, Permissions-Policy, X-Content-Type-Options) on
   **every** response. CSP is intentionally not set: tune per app. See [HSTS](#hsts).
@@ -244,7 +246,8 @@ services:
 
 `IMAGE=lotuswebagency/nginx:latest ./tests.sh` layers a fixture SPA on top of an image you
 already built (it never builds one) and asserts the behavior this image promises: SPA
-fallback, cache headers, security headers on every response type, `.br`/`.zst`/`.gz` sibling
+fallback (directories included), `/.well-known/` and dotfiles, cache headers, MIME types,
+security headers on every location and the HSTS opt-in, `.br`/`.zst`/`.gz` sibling
 selection (and Range on a sibling), runtime gzip, PCRE JIT in `nginx -V`, the stream and mail
 module files, the `load_module` lines for brotli, zstd and headers-more, `:8080` healthz/stub_status,
 the healthcheck probe, user 101:101, no setuid files, the three read-only runs with

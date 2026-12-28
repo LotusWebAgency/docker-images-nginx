@@ -118,6 +118,12 @@ COPY --from=build /out/rootfs/ /
 # (NGINX_DROP_MASTER=true, or `user: 101:101`) needs no extra work. After the COPY, which
 # brings its own root-owned /run/nginx.
 # load_module "modules/x.so" resolves against the prefix, so users' existing lines keep working.
+# .mjs and .apk are missing from nginx's mime.types. Added to that file, so a config that replaces
+# nginx.conf and still includes it gets them too; the greps fail the build if the edit misses.
+RUN sed -i -e 's|^\( *application/javascript  *\)js;|\1js mjs;|' \
+           -e 's|^}|    application/vnd.android.package-archive          apk;\n}|' /etc/nginx/mime.types \
+    && grep -Eq '^ *application/javascript +js mjs;$' /etc/nginx/mime.types \
+    && grep -Eq '^ *application/vnd\.android\.package-archive +apk;$' /etc/nginx/mime.types
 RUN mkdir -p /run/nginx /var/lib/nginx/tmp /var/log/nginx /app \
     && chown nginx:nginx /run/nginx /var/lib/nginx/tmp /var/log/nginx \
     && chmod 0755 /var/log/nginx \

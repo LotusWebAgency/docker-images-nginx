@@ -39,6 +39,7 @@ The default vhost already does:
   `Cache-Control: no-store, must-revalidate`.
 - `/.well-known/` is served (a missing file is a 404; `apple-app-site-association` is JSON); dotfiles
   are blocked.
+- `.mjs` and `.apk` have their MIME types in `/etc/nginx/mime.types`.
 - Baseline security headers (HSTS, X-Frame-Options, Referrer-Policy,
   Permissions-Policy, X-Content-Type-Options) on **every** response;
   CSP intentionally omitted, set per app.

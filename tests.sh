@@ -5,8 +5,8 @@
 #
 # IMAGE is required: the image is built by CI, or on the build host, never here.
 # TESTS=smoke runs the subset that CI repeats for arm64 under QEMU: health, SPA routing,
-# headers, compression, modules and the read-only / cap-drop run. TESTS=full (default) adds
-# the metrics server and rootless mode. CI runs the kit's ELF audit and microarchitecture gate itself.
+# headers, MIME types, compression, modules and the read-only / cap-drop run. TESTS=full (default)
+# adds the metrics server and rootless mode. CI runs the kit's ELF audit and microarchitecture gate itself.
 set -euo pipefail
 
 IMAGE="${IMAGE:?set IMAGE to the image under test}"
@@ -41,6 +41,8 @@ printf '<svg/>\n'    > "$tmp/app/logo.svg"
 printf '<svg/>\n'    > "$tmp/app/assets/logo-abc.svg"
 # 1 KiB of compressible text, so gzip_min_length (400) is exceeded.
 head -c 1024 /dev/zero | tr '\0' 'a' > "$tmp/app/big.css"
+printf 'export {}\n' > "$tmp/app/module.mjs"
+printf 'APK\n'       > "$tmp/app/app.apk"
 # A directory with its own index, one without, and a loose HTML page.
 mkdir -p "$tmp/app/docs" "$tmp/app/images"
 printf '<!doctype html><div id=docs></div>\n'  > "$tmp/app/docs/index.html"
@@ -189,6 +191,12 @@ index_cache="$(header "$base/index.html" Cache-Control)"
 for path in / /deep/link /images/ /docs/ /docs/index.html /about.html; do
   check_eq "$path is revalidated like /index.html" "$index_cache" "$(header "$base$path" Cache-Control)"
 done
+
+# ── MIME types ──────────────────────────────────────────────────
+info "MIME types"
+check_match ".mjs is JavaScript" '^application/javascript' "$(header "$base/module.mjs" Content-Type)"
+check_eq ".apk is an Android package" "application/vnd.android.package-archive" \
+  "$(header "$base/app.apk" Content-Type)"
 
 # ── Security headers ────────────────────────────────────────────
 info "Security headers"
