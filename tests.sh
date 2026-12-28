@@ -41,6 +41,11 @@ printf '<svg/>\n'    > "$tmp/app/logo.svg"
 printf '<svg/>\n'    > "$tmp/app/assets/logo-abc.svg"
 # 1 KiB of compressible text, so gzip_min_length (400) is exceeded.
 head -c 1024 /dev/zero | tr '\0' 'a' > "$tmp/app/big.css"
+mkdir -p "$tmp/app/.well-known/sub"
+printf 'Contact: mailto:security@example.com\n' > "$tmp/app/.well-known/security.txt"
+printf '{"applinks":{}}\n' > "$tmp/app/.well-known/apple-app-site-association"
+printf 'SECRET\n' > "$tmp/app/.well-known/.env"
+printf 'SECRET\n' > "$tmp/app/.well-known/sub/.env"
 
 # Pre-compressed siblings, the thing *_static actually serves, are made in a throwaway Wolfi stage
 # (the family digest) so the image under test keeps its package set and the fixture build needs
@@ -145,6 +150,17 @@ check_eq "deep link falls back to index.html" 200 "$(status "$base/some/client/r
 check_match "fallback body is index.html" 'id=app' "$(curl -sS --max-time 10 "$base/deep/link")"
 check_eq "missing asset under /assets/ is a 404, not the SPA shell" 404 \
   "$(status "$base/assets/nope.js")"
+
+# ── /.well-known/ ───────────────────────────────────────────────
+info "/.well-known/"
+check_eq "a /.well-known/ file is served" 200 "$(status "$base/.well-known/security.txt")"
+check_match "... with its own content" '^Contact:' "$(curl -sS --max-time 10 "$base/.well-known/security.txt")"
+check_eq "a missing /.well-known/ file is a 404, not the SPA shell" 404 "$(status "$base/.well-known/nope")"
+check_eq "apple-app-site-association is application/json" "application/json" \
+  "$(header "$base/.well-known/apple-app-site-association" Content-Type)"
+check_eq "dotfiles under /.well-known/ are blocked" 403 "$(status "$base/.well-known/.env")"
+check_eq "nested dotfiles under /.well-known/ are blocked" 403 "$(status "$base/.well-known/sub/.env")"
+check_eq "/.well-known/.. does not reach a dotfile" 403 "$(status "$base/.well-known/../.env" --path-as-is)"
 
 # ── Caching ─────────────────────────────────────────────────────
 info "Cache headers"

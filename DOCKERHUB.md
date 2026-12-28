@@ -35,6 +35,8 @@ The default vhost already does:
 - `/assets/` → `Cache-Control: public, immutable, max-age=31536000`; a missing file there is a 404, not the SPA shell.
 - Images, fonts (svg/png/woff/woff2/…) → `Cache-Control: public, max-age=604800`.
 - `/index.html` → `Cache-Control: no-store, must-revalidate`.
+- `/.well-known/` is served (a missing file is a 404; `apple-app-site-association` is JSON); dotfiles
+  are blocked.
 - Baseline security headers (HSTS, X-Frame-Options, Referrer-Policy,
   Permissions-Policy, X-Content-Type-Options) on **every** response;
   CSP intentionally omitted, set per app.

@@ -67,6 +67,11 @@ image never installed; they are not here either.
     not the SPA shell.
   - Other static assets outside `/assets/` (svg/png/woff/…) cached `7d`.
   - `/index.html` served `no-store` (per-request CSP nonce friendly).
+  - `/index.html` and every other HTML file outside `/assets/` and `/.well-known/` served
+    `no-store, must-revalidate` (per-request CSP nonce friendly).
+  - `/.well-known/` served as static files (ACME challenges, `security.txt`, app links); a missing
+    one is a 404, and `apple-app-site-association` is sent as `application/json`.
+  - Dotfiles anywhere else, and below `/.well-known/`, are a 403.
 - Emits baseline security headers (HSTS, X-Frame-Options,
   Referrer-Policy, Permissions-Policy, X-Content-Type-Options) on
   **every** response. CSP is intentionally not set: tune per app. See [HSTS](#hsts).
