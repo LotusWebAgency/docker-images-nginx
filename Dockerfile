@@ -14,7 +14,7 @@
 # The family Wolfi base (kit/wolfi-base.digest). Refreshed by hand in release passes; CI verifies
 # its Chainguard signature before building on it. `apk upgrade` below still refreshes packages on
 # every rebuild.
-ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc
+ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:dc17cfca41dcfd5aad6efab3e3c74708112ceef2f53f08fb09c9e5db8cb55127
 
 # Sources compiled here. Each sha256 is of the tarball at the URL below; update both in one commit.
 # nginx mainline: https://nginx.org/download/ (the .asc signature was verified with nginx.org's keys).
